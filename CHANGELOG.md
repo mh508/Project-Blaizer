@@ -4,6 +4,10 @@ What changed in each release, newest first. Game data is never part of a release
 
 ## Unreleased
 
+### Graphics (Remaster)
+
+- **Venom** has a modelled body and wheels in place of the original low-poly ones, with its three paint colours and finishes still yours to change. The model is `assets/cars/car13.glb`; the game reads it from `remaster/cars/car13.glb`. Classic keeps the original car.
+
 ## v0.9.6 - 2026-12-08
 
 #### This is small update addressing Multiplayer only.
