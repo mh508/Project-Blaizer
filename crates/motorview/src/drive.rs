@@ -1213,6 +1213,9 @@ impl Session {
         if !rec.solids.is_empty() {
             sess.race.set_solids(rec.solids.clone());
         }
+        if !rec.ground.is_empty() {
+            sess.race.set_ground(rec.ground.clone());
+        }
         if h.rules != Rules::Normal {
             sess.race.set_rules(h.rules);
         }
@@ -1559,7 +1562,7 @@ impl Session {
         }
         let (race_ms, best_lap_ms) = t.at_end(&mut self.race, |r| r.racers.iter().find(|x| x.human).map_or((None, None), |h| (h.progress.finished_ms, h.progress.best_lap_ms)));
         (header.race_ms, header.best_lap_ms) = (race_ms, best_lap_ms);
-        Ok(Recording { header, frames: t.frames().to_vec(), solids: self.race.solids().to_vec() })
+        Ok(Recording { header, frames: t.frames().to_vec(), solids: self.race.solids().to_vec(), ground: self.race.ground().clone() })
     }
 
     /// Tyre half-widths and radius per racer, from the loaded scene.

@@ -748,6 +748,21 @@ impl Race {
         }
     }
 
+    /// REMASTER: the world fill's drivable surfaces (its pieces with a `Surface`), for the whole race: call it with
+    /// `set_solids`, before `set_ai_style`. The cars' wheels and hulls meet them as they meet the track's own faces. The
+    /// racing line, the laps and the respawns stay the track's. A network race takes none, as with `set_solids`: every
+    /// player's game would have to agree on them. An empty mesh is the race as loaded.
+    pub fn set_ground(&mut self, mesh: crate::ground::Mesh) {
+        if !self.net {
+            self.world.set_ground(mesh);
+        }
+    }
+
+    /// The fill's surfaces the race drives on (`set_ground`), for the recorders.
+    pub fn ground(&self) -> &crate::ground::Mesh {
+        self.world.ground.mesh()
+    }
+
     /// The race's static solids (`set_solids`) and then its cuts, for the recorders.
     pub fn solids(&self) -> Vec<crate::solids::Solid> {
         self.solids.list().iter().chain(self.world.cuts.list()).copied().collect()
@@ -3139,6 +3154,56 @@ mod solid_tests {
             Solid::Cut { base: p - Vec3::Y * 2.0, half: Vec3::new(3.0, 3.0, 6.0), rot: Quat::from_rotation_y(dir.x.atan2(dir.z)) }
         };
         assert_eq!(plain, run(Some(vec![road])));
+    }
+
+    /// REMASTER: a car stands on a surface of the fill where the track has nothing, and falls without it; the surface's name
+    /// is its material; a race with an empty mesh or one far away is bit for bit the race as loaded; a network race takes
+    /// none (needs the install).
+    #[test]
+    fn a_car_stands_on_the_fills_ground() {
+        let Some(root) = root() else { return };
+        // 60 m over the grid: nothing of the track is near
+        let at = race(&root).grid_spawn(0).0 + Vec3::Y * 60.0;
+        let slab = |at: Vec3, name: &str| {
+            let p = |x: f32, z: f32| at + Vec3::new(x, 0.0, z);
+            crate::ground::Mesh { surfaces: vec![name.into()], points: vec![p(-30.0, -30.0), p(-30.0, 30.0), p(30.0, 30.0), p(30.0, -30.0)], faces: vec![([0, 1, 2], 0), ([0, 2, 3], 0)] }
+        };
+        let mut r = race(&root);
+        r.autopilot = false;
+        r.set_ground(slab(at, "Gravel"));
+        assert!(r.place_at(0, at.x, at.z, 0.0, at.y + 5.0), "no ground to place the car on");
+        r.skip_intro();
+        for _ in 0..180 {
+            r.step(1.0 / 60.0, Input::default());
+        }
+        let car = &r.racers[0].car;
+        assert!((car.pos - at).length() < 3.0 && car.vel.length() < 0.5, "the car did not stay: {} from {at}, {}", car.pos, car.vel);
+        let hit = r.world.raycast(car.pos + Vec3::Y * 3.0, car.pos - Vec3::Y * 3.0).expect("the slab under it");
+        assert!(r.world.materials[hit.material].name.eq_ignore_ascii_case("gravel"));
+        // taken away, the car drops
+        r.set_ground(Default::default());
+        for _ in 0..60 {
+            r.step(1.0 / 60.0, Input::default());
+        }
+        assert!(r.racers[0].car.pos.y < at.y - 3.0, "it hangs in the air");
+
+        let run = |mesh: Option<crate::ground::Mesh>| {
+            let mut r = race(&root);
+            if let Some(m) = mesh {
+                r.set_ground(m);
+            }
+            r.skip_intro();
+            for _ in 0..(60 * 15) {
+                r.step(1.0 / 60.0, Input::default());
+            }
+            bits(&r)
+        };
+        let plain = run(None);
+        assert_eq!(plain, run(Some(Default::default())));
+        assert_eq!(plain, run(Some(slab(at, "asphalt"))));
+        let mut net = Race::load_net(&root, 2, &[1, 2], 0, Some(1), None).unwrap();
+        net.set_ground(slab(at, "asphalt"));
+        assert!(net.ground().is_empty());
     }
 
     /// #687 phase 3: a cut takes a wall of the track in its box, never the ground under it, goes to `World::cuts` (not

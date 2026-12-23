@@ -204,6 +204,12 @@ and no meshes**: the game builds the geometry from the file and the track at loa
 share: send the file, and the other player drops it into the same folder. It only works with the same track data,
 and Classic mode ignores it.
 
+**Roads you can drive on.** Fill pieces are scenery: a car falls through them. Give a ground, patch, wall or block piece a
+**Surface** (asphalt, concrete, sidewalk, kerbing, gravel, grass or steel; `Surface asphalt` in the file) and the side you
+see carries cars and stops them, in a Remaster race with World fill on. A **Hide** box over a road block opens the way to
+it, since it also takes away the block's collision. Every point of a drivable ground needs its own height. The laps, the
+respawns and the AI keep to the track's own road, and multiplayer races ignore the surfaces.
+
 ## Classic and Remaster
 
 **Classic** follows the original's pipeline: the same textures, lighting, fog and cameras as the

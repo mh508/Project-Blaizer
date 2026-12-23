@@ -1130,7 +1130,7 @@ impl WorldEdit {
     /// act on it; `set_water_piece` takes the result back.
     fn water_piece(&self) -> Option<Piece> {
         let verts: Vec<[f32; 3]> = self.water_points().into_iter().map(Into::into).collect();
-        (!verts.is_empty()).then(|| Piece { shape: Shape::Patch { verts }, texture: String::new(), uv_scale: 0.0, solid: false })
+        (!verts.is_empty()).then(|| Piece { shape: Shape::Patch { verts }, texture: String::new(), uv_scale: 0.0, solid: false, surface: None })
     }
 
     fn set_water_piece(&mut self, p: &Piece) {
@@ -1150,7 +1150,7 @@ impl WorldEdit {
     /// `set_stamp_piece` takes the result back.
     fn stamp_piece(&self) -> Option<Piece> {
         let st = &self.file.stamps[self.stamp_active()?];
-        Some(Piece { shape: Shape::Block { centre: st.centre, size: st.size, yaw: st.yaw, pitch: 0.0, roll: 0.0, roof: None }, texture: String::new(), uv_scale: 0.0, solid: false })
+        Some(Piece { shape: Shape::Block { centre: st.centre, size: st.size, yaw: st.yaw, pitch: 0.0, roll: 0.0, roof: None }, texture: String::new(), uv_scale: 0.0, solid: false, surface: None })
     }
 
     fn set_stamp_piece(&mut self, p: &Piece) {
@@ -1251,7 +1251,7 @@ impl WorldEdit {
         let fit = tri.and_then(|t| fill::fit_stamp(&scene.tris, &hidden_by_remaster(scene), t));
         self.commit();
         let (centre, size, yaw) = fit.as_ref().map_or((at.into(), HIDE_SIZE, 0.0), |f| (f.centre, f.size, f.yaw));
-        self.file.pieces.push(Piece { shape: Shape::Hide { centre, size, yaw }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
+        self.file.pieces.push(Piece { shape: Shape::Hide { centre, size, yaw }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
         (self.sel, self.sel_handle) = (Some(self.file.pieces.len() - 1), None);
         self.note = match fit {
             Some(f) => format!("hide: box fitted round the object ({} parts, {} tris); trim it with the gizmos", f.parts, f.tris),
@@ -1272,7 +1272,7 @@ impl WorldEdit {
     pub fn cover_top(&mut self, scene: &Scene, x: f32, z: f32, rain: fill::CoverRain, shade: fill::CoverShade) {
         let at = top_tri(scene, x, z).map_or(Vec3::new(x, 0.0, z), |t| Vec3::from(tri_centre(scene, t)));
         self.commit();
-        self.file.pieces.push(Piece { shape: Shape::Cover { centre: at.into(), size: COVER_SIZE, yaw: 0.0, rain, shade, casts: false }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
+        self.file.pieces.push(Piece { shape: Shape::Cover { centre: at.into(), size: COVER_SIZE, yaw: 0.0, rain, shade, casts: false }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
         self.sel = Some(self.file.pieces.len() - 1);
         self.note = "added cover".into();
     }
@@ -1557,7 +1557,7 @@ impl WorldEdit {
             _ => self.default_texture(scene),
         };
         let uv_scale = if kind == Kind::Cliff && scene.cliff_layer.is_some() { fill::CLIFF_UV_SCALE } else { DEFAULT_UV };
-        self.file.pieces.push(Piece { shape, texture, uv_scale, solid: false });
+        self.file.pieces.push(Piece { shape, texture, uv_scale, solid: false, surface: None });
         self.sel = Some(self.file.pieces.len() - 1);
         self.note = format!("added {}", kind.name());
     }
@@ -1583,8 +1583,8 @@ impl WorldEdit {
             }
         };
         self.commit();
-        let label = piece_meta(&Piece { shape: shape.clone(), texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
-        self.file.pieces.push(Piece { shape, texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
+        let label = piece_meta(&Piece { shape: shape.clone(), texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
+        self.file.pieces.push(Piece { shape, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
         (self.sel, self.stamp_sel) = (Some(self.file.pieces.len() - 1), None);
         self.note = format!("placed {label} (Esc ends)");
     }
@@ -1598,7 +1598,7 @@ impl WorldEdit {
         let t = &self.lamp;
         let shape = Shape::Lamp { centre: at.into(), yaw: (yaw * 10.0).round() / 10.0, height: t.height, arm: fill::LAMP_ARM, rgb: t.rgb, gain: t.gain, beam: t.beam };
         self.commit();
-        self.file.pieces.push(Piece { shape, texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
+        self.file.pieces.push(Piece { shape, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
         (self.sel, self.stamp_sel) = (Some(self.file.pieces.len() - 1), None);
         self.note = if self.road.is_empty() { "planted a lamp post (no road: arm as the last)".into() } else { "planted a lamp post".into() };
     }
@@ -1621,7 +1621,7 @@ impl WorldEdit {
             let y = ground(foot).unwrap_or(foot.y - 0.25);
             let centre = [cm(foot.x), cm(y), cm(foot.z)];
             let shape = Shape::Lamp { centre, yaw: (yaw * 10.0).round() / 10.0, height: t.height, arm: fill::LAMP_ARM, rgb: t.rgb, gain: t.gain, beam: t.beam };
-            self.file.pieces.push(Piece { shape, texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
+            self.file.pieces.push(Piece { shape, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
         }
         self.lamp_yaw = posts.last().map_or(self.lamp_yaw, |p| p.1);
         (self.sel, self.stamp_sel) = (Some(self.file.pieces.len() - 1), None);
@@ -1803,7 +1803,7 @@ impl WorldEdit {
                 Shape::Model { .. } => String::new(),
                 _ => fallback.clone(),
             };
-            self.file.pieces.push(Piece { shape, texture, uv_scale: DEFAULT_UV, solid: false });
+            self.file.pieces.push(Piece { shape, texture, uv_scale: DEFAULT_UV, solid: false, surface: None });
         }
         self.sel = Some(self.file.pieces.len() - 1);
         self.dirty_mesh = true;
@@ -3308,6 +3308,34 @@ fn piece_fields(ui: &mut Ui, p: &mut Piece, textures: &[String], objects: &[fill
         }
     }
     solid_switch(ui, p, objects, stamps);
+    surface_row(ui, p);
+}
+
+/// REMASTER: the "Surface" of a ground, patch, wall or block: what the cars drive on in a race (`fill::race_ground`), or
+/// nothing. Applies from the next track load, as Solid does.
+fn surface_row(ui: &mut Ui, p: &mut Piece) {
+    if !fill::takes_surface(&p.shape) {
+        return;
+    }
+    glass_ui::prow(ui, "Surface", false, None, |ui| {
+        let mut shown: Vec<&str> = std::iter::once("(not driven on)").chain(fill::SURFACES).collect();
+        let held = p.surface.clone().unwrap_or_default();
+        let at = if held.is_empty() { Some(0) } else { shown.iter().position(|n| n.eq_ignore_ascii_case(&held)) };
+        // a name of the file the list lacks stays listed
+        let at = at.unwrap_or_else(|| {
+            shown.push(&held);
+            shown.len() - 1
+        });
+        if let Some(to) = glass_ui::choice_dropdown(ui, 170.0, "surface", &shown, at) {
+            p.surface = (to > 0).then(|| shown[to].to_string());
+        }
+    });
+    if p.surface.is_some() {
+        ui.label(egui::RichText::new("Cars drive on it in a Remaster race with World fill on, from the next track load").small().color(crate::theme::DIM));
+        if fill::surface_tris(p).is_none() {
+            ui.label(egui::RichText::new(format!("{} a draped point: give every point a height", ic::WARN)).color(crate::theme::WHITE));
+        }
+    }
 }
 
 /// REMASTER (#674 phase 3): the "Solid" switch of a block, wall, structure or stamp copy (a lamp post is always solid;
@@ -3790,7 +3818,7 @@ mod tests {
         e.drag = Some(0);
         e.drag_to(Vec3::new(-1.0, 4.0, 7.0));
         assert_eq!(e.file.stamps[0].centre, [-1.0, 4.0, 7.0]);
-        e.file.pieces.push(Piece { shape: Shape::Stamp { name: "tower1".into(), centre: [0.0; 3], scale: 1.0, yaw: 0.0 }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false });
+        e.file.pieces.push(Piece { shape: Shape::Stamp { name: "tower1".into(), centre: [0.0; 3], scale: 1.0, yaw: 0.0 }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None });
         e.piece_press(0, Vec3::ZERO, (0.0, 0.0));
         assert_eq!((e.stamp_active(), e.sel), (None, Some(0)));
     }
@@ -3801,7 +3829,7 @@ mod tests {
     fn stamp_rename_and_remove_take_the_copies_along() {
         let mut e = WorldEdit::default();
         e.file.stamps.extend([stamp("tower1"), stamp("hall")]);
-        let copy = |n: &str| Piece { shape: Shape::Stamp { name: n.into(), centre: [0.0; 3], scale: 1.0, yaw: 0.0 }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false };
+        let copy = |n: &str| Piece { shape: Shape::Stamp { name: n.into(), centre: [0.0; 3], scale: 1.0, yaw: 0.0 }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None };
         e.file.pieces.extend([copy("tower1"), copy("hall"), copy("TOWER1")]);
         e.structure = Structure::Stamp("tower1".into());
         e.rename_stamp(0, " big tower ");
@@ -3827,7 +3855,7 @@ mod tests {
         let local = vec![fill::test_vertex([-4.0, 0.0, -3.0]), fill::test_vertex([4.0, 0.0, 3.0]), fill::test_vertex([4.0, 20.0, -3.0])];
         for yaw in [0.0f32, 90.0, 33.0] {
             let (c, scale) = (Vec3::new(5.0, 7.0, -3.0), 2.0);
-            let p = Piece { shape: Shape::Stamp { name: "TOWER1".into(), centre: c.into(), scale, yaw }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false };
+            let p = Piece { shape: Shape::Stamp { name: "TOWER1".into(), centre: c.into(), scale, yaw }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None };
             let boxed = outline(&p, 0.0, &[], std::slice::from_ref(&st));
             assert_eq!(boxed.len(), 6);
             let corners: Vec<Vec3> = boxed.iter().flat_map(|(pts, _)| pts.iter().copied()).collect();
@@ -3839,7 +3867,7 @@ mod tests {
             }
         }
         // a stamp the file lacks: the ring and the mast
-        let p = Piece { shape: Shape::Stamp { name: "gone".into(), centre: [0.0; 3], scale: 1.0, yaw: 0.0 }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false };
+        let p = Piece { shape: Shape::Stamp { name: "gone".into(), centre: [0.0; 3], scale: 1.0, yaw: 0.0 }, texture: String::new(), uv_scale: DEFAULT_UV, solid: false, surface: None };
         assert_eq!(outline(&p, 0.0, &[], std::slice::from_ref(&st)).len(), 2);
     }
 

@@ -247,6 +247,8 @@ pub struct World {
     pub hover: bool,
     /// REMASTER (#687 phase 3): the boxes where the walls are not solid (`Race::set_solids`); empty in a Classic race
     pub cuts: crate::solids::Cuts,
+    /// REMASTER: the world fill's own drivable surfaces (`Race::set_ground`); empty in a Classic race
+    pub ground: crate::ground::Ground,
     /// Rain (#736): the track's road under cover (the shipped map, `Shelter::for_track`)
     pub shelter: crate::shelter::Shelter,
     /// Rain (#736): a wet race grips as dry where `shelter` says the road is covered (`Car::grip`). On from the load;
@@ -295,13 +297,22 @@ impl World {
         for m in &mut materials {
             m.paved = PAVED.iter().any(|p| m.name.eq_ignore_ascii_case(p));
         }
-        Ok(World { col, materials, surface, gravity: GRAVITY.get(), wet: false, hover: false, cuts: Default::default(), shelter: crate::shelter::Shelter::for_track(track), shelter_grip: true, water: None, water_state: Default::default(), water_drag: true })
+        Ok(World { col, materials, surface, gravity: GRAVITY.get(), wet: false, hover: false, cuts: Default::default(), ground: Default::default(), shelter: crate::shelter::Shelter::for_track(track), shelter_grip: true, water: None, water_state: Default::default(), water_drag: true })
     }
 
     /// The segment `a -> b` against the track (`Collision::raycast`). REMASTER (#687 phase 3): near a cut, a wall face
     /// the cut takes (`Cuts::skips`) is passed through (`Collision::raycast_skip`); without cuts nearby the query is the
-    /// original's.
+    /// original's. REMASTER: the world fill's surfaces (`ground`) answer when they are nearer; without any the query is
+    /// the track's alone.
     pub fn raycast(&self, a: Vec3, b: Vec3) -> Option<RayHit> {
+        let track = self.track_raycast(a, b);
+        if self.ground.is_empty() {
+            return track;
+        }
+        self.ground.raycast(a, b, track.as_ref().map_or(f32::INFINITY, |h| h.t)).or(track)
+    }
+
+    fn track_raycast(&self, a: Vec3, b: Vec3) -> Option<RayHit> {
         // a hit point lies at most the 0.08 m skin off the segment
         let h = if self.cuts.near(a, b, 0.1) {
             self.col.raycast_skip(a.to_array(), b.to_array(), |h| self.cuts.skips(Vec3::from(h.point), Vec3::from(h.normal)))?
@@ -326,6 +337,17 @@ impl World {
     /// `materials` index of a COL face material (.SRF order).
     pub fn material_of(&self, face_material: u16) -> usize {
         self.surface.get(face_material as usize).copied().unwrap_or(0)
+    }
+
+    /// REMASTER: take `mesh` as the world fill's surfaces, its surface names looked up in `materials` (an unknown name
+    /// drives as asphalt, with a warning). An empty mesh takes them away.
+    pub fn set_ground(&mut self, mesh: crate::ground::Mesh) {
+        let find = |n: &str| self.materials.iter().position(|m| m.name.eq_ignore_ascii_case(n));
+        let ids = mesh.surfaces.iter().map(|n| find(n).unwrap_or_else(|| {
+            log::warn!(target: "phys", "fill surface '{n}' is not in Data/Material.mat: taken as asphalt");
+            find("asphalt").unwrap_or(0)
+        })).collect();
+        self.ground = crate::ground::Ground::new(mesh, ids);
     }
 
     /// Ground height under (x, z), searching from `y_top` downwards.

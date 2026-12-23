@@ -4,6 +4,10 @@ What changed in each release, newest first. Game data is never part of a release
 
 ## Unreleased
 
+### World Editor
+
+- Fill pieces can be driven on: a ground, patch, wall or block has a new **Surface** setting (`Surface asphalt` in the `.fill` file). With a Hide box over a road block, a fill can open and build a new road. Remaster races with World fill on only. Replays keep the surfaces they were driven on. Multiplayer races ignore them.
+
 ## v0.9.6 - 2026-12-08
 
 #### This is small update addressing Multiplayer only.

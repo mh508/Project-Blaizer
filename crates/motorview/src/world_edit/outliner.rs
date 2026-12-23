@@ -406,8 +406,8 @@ mod tests {
     use crate::procgen::water::{Body, Params, Style};
 
     fn file() -> FillFile {
-        let block = |w: f32| Piece { shape: Shape::Block { centre: [0.0; 3], size: [w, 2.0, 3.0], yaw: 0.0, pitch: 0.0, roll: 0.0, roof: None }, texture: "concrete".into(), uv_scale: 8.0, solid: true };
-        let wall = Piece { shape: Shape::Wall { from: [0.0; 3], to: [10.0, 0.0, 0.0], height: 2.0 }, texture: "brick".into(), uv_scale: 8.0, solid: true };
+        let block = |w: f32| Piece { shape: Shape::Block { centre: [0.0; 3], size: [w, 2.0, 3.0], yaw: 0.0, pitch: 0.0, roll: 0.0, roof: None }, texture: "concrete".into(), uv_scale: 8.0, solid: true, surface: None };
+        let wall = Piece { shape: Shape::Wall { from: [0.0; 3], to: [10.0, 0.0, 0.0], height: 2.0 }, texture: "brick".into(), uv_scale: 8.0, solid: true, surface: None };
         FillFile {
             pieces: vec![block(24.0), wall, block(12.0)],
             water: vec![Body { source: Source::Area { level: 14.2, points: vec![[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]] }, params: Params::new(Style::Still), bed: None }],

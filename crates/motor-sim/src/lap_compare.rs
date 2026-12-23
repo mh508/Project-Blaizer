@@ -118,7 +118,7 @@ pub enum Kind {
 #[derive(Debug, Clone)]
 pub enum Source {
     Ghost(GhostFile),
-    Replay(Recording),
+    Replay(Box<Recording>),
     Demo(Box<Mde>),
 }
 
@@ -388,7 +388,7 @@ pub struct Comparison {
 pub fn open(d: &[u8]) -> Result<Source, Refusal> {
     match d.get(..4) {
         Some(b"GHL1") => GhostTrack::parse(d).map(Source::Ghost).map_err(Refusal::Damaged),
-        Some(b"MHR1" | b"MHR2" | b"MHR3") => Recording::from_bytes(d).map(Source::Replay).map_err(Refusal::Damaged),
+        Some(b"MHR1" | b"MHR2" | b"MHR3") => Recording::from_bytes(d).map(|r| Source::Replay(Box::new(r))).map_err(Refusal::Damaged),
         Some(m) if m == mde::VERSION.to_le_bytes() => Mde::parse(d).map(|m| Source::Demo(Box::new(m))).map_err(|e| Refusal::Damaged(e.to_string())),
         _ => Err(Refusal::NotARecording),
     }
@@ -1102,7 +1102,7 @@ mod tests {
             rec.push(1.0 / 60.0, Input::default(), None, i == 0);
         }
         let prof = rec.load_race(&root).unwrap().line.profile();
-        let got = read(&Source::Replay(rec), &prof, &root, &mut |_| true);
+        let got = read(&Source::Replay(Box::new(rec)), &prof, &root, &mut |_| true);
         assert_eq!(got.err(), Some(Refusal::Outdated { best_lap: true, recorded_ms: Some(30_000), replayed_ms: None }));
     }
 

@@ -25,6 +25,10 @@
 //! Coordinates are game coordinates (left-handed, z negated into view space when meshed).
 //! The pieces add no COL: the wheels and the Classic AI never see them. The exception is `solids` (#674, 12.18): the lamp
 //! posts become static solids of a race that starts in Remaster with World fill on (`motor_sim::solids`).
+//! `Surface name` on a ground, patch, wall or block (`Piece ground ... Surface asphalt`) makes its faces ground the cars drive
+//! on in such a race (`race_ground`, `motor_sim::ground`): the side that is drawn is the side that carries or stops a car, the
+//! name one of `Data/Material.mat` (`SURFACES`). A draped point has no height of its own, so such a ground piece needs `Point x z y`.
+//! With a Hide box over a road block a fill can so open and build a new road. An older build ignores the word.
 
 mod cliff;
 
@@ -420,6 +424,89 @@ pub fn race_solids(root: &Path, track: u32, meshes: &[motor_sim::props::PropMesh
     solids(&f, &object_infos(meshes))
 }
 
+/// REMASTER: the triangles of a piece with a `Surface` as the cars meet them, game space, each with its front, the side
+/// `mesh` draws, towards `(p1 - p0) x (p2 - p0)`: a ground piece faces up, a patch and a wall by their order, a block
+/// outwards (its sides and its top; the bottom is not drawn). `None`: the piece has no surface, or a ground point is draped.
+pub fn surface_tris(p: &Piece) -> Option<Vec<[Vec3; 3]>> {
+    p.surface.as_ref()?;
+    let quad = |q: [Vec3; 4]| [[q[0], q[1], q[2]], [q[0], q[2], q[3]]];
+    // the drawn side is counter-clockwise in view space (z negated), so clockwise here
+    let drawn = |t: [Vec3; 3]| [t[0], t[2], t[1]];
+    let towards = |t: [Vec3; 3], n: Vec3| if (t[1] - t[0]).cross(t[2] - t[0]).dot(n) < 0.0 { drawn(t) } else { t };
+    match &p.shape {
+        Shape::Ground { points, faces } => {
+            let pts = points.iter().map(|&([x, z], y)| y.map(|y| Vec3::new(x, y, z))).collect::<Option<Vec<_>>>()?;
+            let mut out = Vec::new();
+            for face in ground_faces(pts.len(), faces) {
+                let flat: Vec<[f32; 2]> = face.iter().map(|&i| [pts[i].x, -pts[i].z]).collect();
+                out.extend(triangulate(&flat).into_iter().map(|t| towards(t.map(|i| pts[face[i]]), Vec3::Y)));
+            }
+            Some(out)
+        }
+        Shape::Patch { verts } => {
+            let v: Vec<Vec3> = verts.iter().map(|&q| Vec3::from(q)).collect();
+            Some(match v[..] {
+                [a, b, c, d] => quad([a, b, c, d]).map(drawn).to_vec(),
+                [a, b, c] => vec![drawn([a, b, c])],
+                _ => Vec::new(),
+            })
+        }
+        Shape::Wall { from, to, height } => {
+            let (a, b, up) = (Vec3::from(*from), Vec3::from(*to), Vec3::Y * *height);
+            Some(quad([a, b, b + up, a + up]).map(drawn).to_vec())
+        }
+        Shape::Block { centre, size, yaw, pitch, roll, .. } => {
+            let (rot, c, [w, h, d]) = (block_rotation(*yaw, *pitch, *roll), Vec3::from(*centre), *size);
+            let at = |sx: f32, sz: f32, y: f32| c + rot * Vec3::new(sx * w / 2.0, y, sz * d / 2.0);
+            let ring = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)];
+            let mut out = Vec::with_capacity(10);
+            for k in 0..4 {
+                let (a, b) = (ring[k], ring[(k + 1) % 4]);
+                let n = rot * Vec3::new(a.0 + b.0, 0.0, a.1 + b.1);
+                out.extend(quad([at(a.0, a.1, 0.0), at(b.0, b.1, 0.0), at(b.0, b.1, h), at(a.0, a.1, h)]).map(|t| towards(t, n)));
+            }
+            out.extend(quad(ring.map(|(x, z)| at(x, z, h))).map(|t| towards(t, rot * Vec3::Y)));
+            Some(out)
+        }
+        _ => None,
+    }
+}
+
+/// REMASTER: the fill's surfaces for a race (`Race::set_ground`), its pieces with a `Surface` in file order.
+pub fn ground_mesh(f: &FillFile) -> motor_sim::ground::Mesh {
+    let mut m = motor_sim::ground::Mesh::default();
+    let mut index: HashMap<[u32; 3], u32> = HashMap::new();
+    for (i, p) in f.pieces.iter().enumerate() {
+        let Some(name) = &p.surface else { continue };
+        let Some(tris) = surface_tris(p) else {
+            log::warn!(target: "phys", "fill: piece {} has a Surface but a draped point: give each Point a height, it is not driven on", i + 1);
+            continue;
+        };
+        let known = m.surfaces.iter().position(|s| s.eq_ignore_ascii_case(name));
+        let s = known.unwrap_or_else(|| {
+            m.surfaces.push(name.clone());
+            m.surfaces.len() - 1
+        });
+        // (a recording counts the names in a byte; `Material.mat` has about twenty)
+        let Ok(s) = u8::try_from(s) else { continue };
+        for t in tris {
+            let c = t.map(|v| {
+                *index.entry(v.to_array().map(f32::to_bits)).or_insert_with(|| {
+                    m.points.push(v);
+                    m.points.len() as u32 - 1
+                })
+            });
+            m.faces.push((c, s));
+        }
+    }
+    m
+}
+
+/// `ground_mesh` of track `track`'s fill file in the install (empty without one).
+pub fn race_ground(root: &Path, track: u32) -> motor_sim::ground::Mesh {
+    ground_mesh(&load(root, track))
+}
+
 /// The placeable objects of a race's `Props::meshes`, as `objects` lists them from the scene (same boxes: the MYO's vertex
 /// bounds standing on their base, game axes), in the scene's order and without the emblems.
 pub fn object_infos(meshes: &[motor_sim::props::PropMesh]) -> Vec<ObjectInfo> {
@@ -612,6 +699,18 @@ pub struct Piece {
     /// REMASTER (#674 phase 3, 12.18): a block, wall, object or stamp copy that blocks the cars (`Solid` word; false and
     /// not written for every other kind; a lamp post is always solid, see `is_solid`)
     pub solid: bool,
+    /// REMASTER: a ground, patch, wall or block the cars drive on (`Surface name`, a `Data/Material.mat` name; None and not
+    /// written for every other kind), see `race_ground`
+    pub surface: Option<String>,
+}
+
+/// The surfaces the World Editor offers for `Piece::surface`: the ones the 1998 tracks are made of (every track's `.SRF`
+/// has some of them; the game takes any name of `Data/Material.mat`).
+pub const SURFACES: [&str; 7] = ["asphalt", "concrete", "sidewalk", "kerbing", "gravel", "grass", "steel"];
+
+/// Whether pieces of this kind can carry a `Surface`: the ones whose shape is known without the track (REMASTER).
+pub fn takes_surface(s: &Shape) -> bool {
+    matches!(s, Shape::Ground { .. } | Shape::Patch { .. } | Shape::Wall { .. } | Shape::Block { .. })
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -690,6 +789,7 @@ struct Fields {
     shade: CoverShade,
     casts: bool,
     solid: bool,
+    surface: Option<String>,
     // REMASTER cliff (#725)
     top: Option<String>,
     depth: Option<f32>,
@@ -721,7 +821,7 @@ fn fields(toks: &[&str]) -> Result<Fields, String> {
     while i < toks.len() {
         let key = toks[i];
         i += 1;
-        if matches!(key, "Texture" | "Roof" | "Trunk" | "Species" | "Name" | "Rain" | "Shade" | "Top") {
+        if matches!(key, "Texture" | "Roof" | "Trunk" | "Species" | "Name" | "Rain" | "Shade" | "Top" | "Surface") {
             let w = toks.get(i).ok_or(format!("{key} needs a name"))?;
             i += 1;
             match key {
@@ -730,6 +830,7 @@ fn fields(toks: &[&str]) -> Result<Fields, String> {
                 "Trunk" => f.trunk = Some(w.to_string()),
                 "Name" => f.name = Some(w.to_string()),
                 "Top" => f.top = Some(w.to_string()),
+                "Surface" => f.surface = Some(w.to_string()),
                 "Rain" => f.rain = CoverRain::parse(w).ok_or(format!("Rain wants covered or open, not '{w}'"))?,
                 "Shade" => f.shade = CoverShade::parse(w).ok_or(format!("Shade wants on or off, not '{w}'"))?,
                 _ => f.species = Some(Species::parse(w).ok_or(format!("unknown species '{w}'"))?),
@@ -887,7 +988,8 @@ fn piece_of(kind: &str, f: Fields) -> Result<Piece, String> {
         _ => return Err(format!("unknown piece '{kind}'")),
     };
     let solid = f.solid && matches!(shape, Shape::Block { .. } | Shape::Wall { .. } | Shape::Object { .. } | Shape::Stamp { .. });
-    Ok(Piece { shape, texture: f.texture, uv_scale: f.uv.unwrap_or(DEFAULT_UV_SCALE), solid })
+    let surface = f.surface.filter(|_| takes_surface(&shape));
+    Ok(Piece { shape, texture: f.texture, uv_scale: f.uv.unwrap_or(DEFAULT_UV_SCALE), solid, surface })
 }
 
 /// Parse; the second value lists the lines that were skipped.
@@ -1078,6 +1180,9 @@ pub fn to_text(f: &FillFile) -> String {
         }
         if p.solid && matches!(p.shape, Shape::Block { .. } | Shape::Wall { .. } | Shape::Object { .. } | Shape::Stamp { .. }) {
             l.push_str(" Solid");
+        }
+        if let Some(s) = p.surface.as_ref().filter(|_| takes_surface(&p.shape)) {
+            l.push_str(&format!(" Surface {s}"));
         }
         t.push_str(&l);
         t.push('\n');
@@ -2516,7 +2621,7 @@ pub fn auto(s: &Scene, seed: u32) -> FillFile {
                 let gz = -p.z;
                 let yaw = (p.x - c.x).atan2(gz + c.z).to_degrees() + rng.range(-15.0, 15.0);
                 let size = [rng.range(20.0, 60.0), rng.range(25.0, 120.0), rng.range(20.0, 60.0)];
-                pieces.push(Piece { shape: Shape::Block { centre: game(p, base), size, yaw, pitch: 0.0, roll: 0.0, roof: Some(u.roof.clone()) }, texture: u.wall.clone(), uv_scale: 8.0, solid: false });
+                pieces.push(Piece { shape: Shape::Block { centre: game(p, base), size, yaw, pitch: 0.0, roll: 0.0, roof: Some(u.roof.clone()) }, texture: u.wall.clone(), uv_scale: 8.0, solid: false, surface: None });
             }
         }
     } else {
@@ -2536,7 +2641,7 @@ pub fn auto(s: &Scene, seed: u32) -> FillFile {
                 ([p.x, -p.z], None)
             }).collect();
             let height = rng.range(40.0, 150.0);
-            pieces.push(Piece { shape: Shape::Hill { points, height, width: height * rng.range(3.0, 5.0), base: 0.0 }, texture: u.wall.clone(), uv_scale: 16.0, solid: false });
+            pieces.push(Piece { shape: Shape::Hill { points, height, width: height * rng.range(3.0, 5.0), base: 0.0 }, texture: u.wall.clone(), uv_scale: 16.0, solid: false, surface: None });
         }
     }
     FillFile { seed, pieces, ..Default::default() }
@@ -2910,6 +3015,73 @@ mod tests {
         assert_eq!(back, f);
         // lamps are solid without the word, a plain wall is not
         assert_eq!(f.pieces.iter().map(is_solid).collect::<Vec<_>>(), [true, false, true, true, false, true]);
+    }
+
+    /// `Surface name` of a ground, patch, wall or block: read, written, and dropped from every other kind.
+    #[test]
+    fn surface_word_round_trips() {
+        let text = "Piece ground Texture A UvScale 8 Point 0 0 1 Point 0 9 1 Point 9 9 2 Surface asphalt\nPiece block Texture A Centre 1 0 2 Size 4 3 5 Yaw 10 Solid Surface steel\nPiece wall Texture A From 0 0 0 To 8 0 0 Height 2 Surface concrete\nPiece patch Texture A Vertex 0 0 0 Vertex 1 0 0 Vertex 1 1 0 Surface grass\nPiece hide Centre 0 0 0 Size 1 1 1 Surface asphalt\nPiece ground Texture A Point 0 0 Point 0 9 Point 9 9\n";
+        let (f, w) = from_text(text);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(f.pieces.iter().map(|p| p.surface.as_deref()).collect::<Vec<_>>(), [Some("asphalt"), Some("steel"), Some("concrete"), Some("grass"), None, None]);
+        let out = to_text(&f);
+        assert_eq!(out.matches(" Surface ").count(), 4, "{out}");
+        assert_eq!(from_text(&out).0, f);
+        let (_, w) = from_text("Piece ground Texture A Point 0 0 1 Point 0 9 1 Point 9 9 2 Surface\n");
+        assert_eq!(w.len(), 1, "a Surface without a name: {w:?}");
+    }
+
+    /// The race mesh of a fill: only its pieces with a surface, corners shared, one name once whatever its case; a draped
+    /// point has no height, so its piece is left out; a ground piece carries from above whichever way it was drawn.
+    #[test]
+    fn ground_mesh_takes_the_surfaces() {
+        let square = |order: &str, surface: &str| format!("Piece ground Texture A {order} Surface {surface}\n");
+        let text = square("Point 0 0 1 Point 0 9 1 Point 9 9 1 Point 9 0 1", "asphalt")
+            + &square("Point 9 0 1 Point 9 9 1 Point 18 9 1 Point 18 0 1", "Asphalt")
+            + &square("Point 0 0 5 Point 9 0 5 Point 9 9 5 Point 0 9 5", "grass")
+            + &square("Point 0 20 Point 0 29 5 Point 9 29 5", "grass")
+            + "Piece ground Texture A Point 0 40 1 Point 0 49 1 Point 9 49 1\n";
+        let m = ground_mesh(&from_text(&text).0);
+        assert!(m.valid());
+        assert_eq!(m.surfaces, ["asphalt", "grass"]);
+        assert_eq!((m.points.len(), m.faces.len()), (6 + 4, 6), "the two asphalt squares share an edge");
+        for (c, _) in &m.faces {
+            let p = c.map(|i| m.points[i as usize]);
+            assert!((p[1] - p[0]).cross(p[2] - p[0]).y > 0.0, "a face looks down: {p:?}");
+        }
+        assert!(ground_mesh(&FillFile::default()).is_empty());
+    }
+
+    /// What is drawn is what is driven on: for every kind with a surface, `surface_tris` are the drawn triangles, each with
+    /// its front on the drawn side (needs the install for a scene to mesh in).
+    #[test]
+    fn surfaces_are_the_drawn_faces() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../installed_game");
+        if !root.exists() {
+            eprintln!("skipped: no installed_game next to the workspace");
+            return;
+        }
+        let scene = crate::scene::load(&root, 2, &[1], &[]).unwrap();
+        for line in [
+            "ground Texture A Point 0 0 1 Point 9 1 2 Point 12 9 1.5 Point 4 6 1 Point -1 9 3",
+            "patch Texture A Vertex 0 0 0 Vertex 4 0 1 Vertex 4 3 0",
+            "patch Texture A Vertex 0 0 0 Vertex 0 3 1 Vertex 4 3 0 Vertex 4 0 0",
+            "wall Texture A From 1 2 3 To 8 2.5 -4 Height 2",
+            "block Texture A Centre 5 1 7 Size 4 3 9 Yaw 33 Pitch 12 Roll 200",
+        ] {
+            let (f, w) = from_text(&format!("Piece {line} Surface asphalt\n"));
+            assert!(w.is_empty() && f.pieces.len() == 1, "{line}: {w:?}");
+            let drawn: Vec<(Vec3, Vec3)> = mesh(&f, &scene).0.as_chunks::<3>().0.iter().map(|t| {
+                let g = |v: &Vertex| Vec3::new(v.pos[0], v.pos[1], -v.pos[2]);
+                ((g(&t[0]) + g(&t[1]) + g(&t[2])) / 3.0, Vec3::new(t[0].normal[0], t[0].normal[1], -t[0].normal[2]))
+            }).collect();
+            let driven = surface_tris(&f.pieces[0]).unwrap();
+            assert_eq!(driven.len(), drawn.len(), "{line}");
+            for t in driven {
+                let (c, n) = ((t[0] + t[1] + t[2]) / 3.0, (t[1] - t[0]).cross(t[2] - t[0]).normalize());
+                assert!(drawn.iter().any(|&(dc, dn)| dc.distance(c) < 1e-3 && dn.dot(n) > 0.999), "{line}: {t:?} faces {n}, not as drawn");
+            }
+        }
     }
 
     /// Each solid kind's box: a block as it stands, a wall as a slab along its run, an object and a stamp copy as the box the

@@ -180,7 +180,7 @@ impl WorldEdit {
         let (points, faces) = we::strip(&self.strip.chain, self.strip.width);
         let (n, quads, w) = (points.len() as u32 / 2, faces.len(), self.strip.width);
         self.commit();
-        self.file.pieces.push(Piece { shape: Shape::Ground { points, faces }, texture, uv_scale: DEFAULT_UV, solid: false });
+        self.file.pieces.push(Piece { shape: Shape::Ground { points, faces }, texture, uv_scale: DEFAULT_UV, solid: false, surface: None });
         let s = self.file.pieces.len() - 1;
         (self.drawing, self.strip, self.snap) = (None, StripDraft::default(), None);
         self.sel = Some(s);
@@ -366,7 +366,7 @@ mod tests {
     fn a_grab_lands_its_nearest_point_on_the_edge() {
         let mut e = editor(GroundMode::Outline);
         e.drawing = None;
-        e.file.pieces.push(Piece { shape: Shape::Ground { points: vec![([10.0, 10.0], None), ([20.0, 10.0], None), ([15.0, 20.0], None)], faces: Vec::new() }, texture: String::new(), uv_scale: 8.0, solid: false });
+        e.file.pieces.push(Piece { shape: Shape::Ground { points: vec![([10.0, 10.0], None), ([20.0, 10.0], None), ([15.0, 20.0], None)], faces: Vec::new() }, texture: String::new(), uv_scale: 8.0, solid: false, surface: None });
         e.sel = Some(0);
         e.hill_crest = vec![(0, vec![1.0; 3])];
         e.mesh_open(0, vec![0, 1]);

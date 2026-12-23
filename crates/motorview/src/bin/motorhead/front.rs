@@ -2212,6 +2212,8 @@ impl LoadPlan {
         if self.solids {
             let list = motorview::procgen::fill::race_solids(&self.root, self.track, &sess.race.props.meshes);
             sess.race.set_solids(list);
+            // REMASTER: the fill's own roads (pieces with a `Surface`); `rec.ground` keeps them for the replay
+            sess.race.set_ground(motorview::procgen::fill::race_ground(&self.root, self.track));
         }
         sess.race.set_ai_style(self.ai_style);
         // The painter 0x47b9c4 runs for every driver at race load (0x45f1e7..0x45f36e): Colour1..3 of the
@@ -6585,6 +6587,7 @@ impl Game {
                     });
                     // REMASTER (#674): the race's solids go into the file (its MHR4 trailer), so the replay has them
                     rec.solids = sess.race.solids().to_vec();
+                    rec.ground = sess.race.ground().clone();
                     rec
                 });
                 // Record race writes the original's `.MDE` (demo.rs): the whole field, every 62.5 ms of race time

@@ -82,6 +82,62 @@ fn crossing(n: [f32; 3], d: f32, b: [f32; 3], da: f32) -> Option<(f64, f32)> {
     Some((da as f64 / (da as f64 - db as f64), extra))
 }
 
+/// Where the segment `a` -> `b` meets the plane of a face: `t` and the point, both with the skin rules, or `None` when it
+/// misses, is out of `reach` or is no nearer than `best_t` (the first half of `Collision::face_hit`, 0x416a3e..0x416c70).
+fn plane_point([nx, ny, nz, d]: [f32; 4], a: [f32; 3], b: [f32; 3], reach: f32, best_t: f32) -> Option<(f32, [f32; 3])> {
+    let n = [nx, ny, nz];
+    // the reach test compares the unrounded sum (0x416a7e `fst` keeps it in the register)
+    let da = plane_dist(n, d, a);
+    if da >= reach as f64 {
+        return None;
+    }
+    let (t64, extra) = crossing(n, d, b, da as f32)?;
+    // CLASSIC 0x416be9: the new t, still at double precision, against the leaf's best t as
+    // stored (f32). For coplanar faces the later one wins when storing t rounded it up [O].
+    if t64 >= best_t as f64 {
+        return None;
+    }
+    let t = t64 as f32;
+    let along = |k: usize| (b[k] - a[k]) * t + a[k];
+    let shift = |k: usize, v: f32| (n[k] as f64 * extra as f64 + v as f64) as f32;
+    Some((t, [shift(0, along(0)), shift(1, along(1)), shift(2, along(2))]))
+}
+
+/// REMASTER: a triangle that answers a segment exactly as a face of a COL does (the same skin, the same edge tolerance),
+/// for collision geometry that does not come from the track's file (motor-sim's `ground`). It stops what comes from the
+/// side its normal points to, `(p1 - p0) x (p2 - p0)`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tri {
+    pub plane: [f32; 4],
+    /// the edge planes, inside positive
+    pub edges: [[f32; 4]; 3],
+}
+
+impl Tri {
+    /// `None` for a triangle without an area (or with a corner that is not a number).
+    pub fn new(p: [[f32; 3]; 3]) -> Option<Tri> {
+        let sub = |a: [f32; 3], b: [f32; 3]| [0, 1, 2].map(|k| a[k] as f64 - b[k] as f64);
+        let cross = |a: [f64; 3], b: [f64; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+        let plane = |n: [f64; 3], at: [f32; 3]| {
+            let l = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            // (a corner that is not a number fails the test too)
+            (l > 1e-9).then(|| {
+                let n = n.map(|v| v / l);
+                [n[0] as f32, n[1] as f32, n[2] as f32, -(n[0] * at[0] as f64 + n[1] * at[1] as f64 + n[2] * at[2] as f64) as f32]
+            })
+        };
+        let n = cross(sub(p[1], p[0]), sub(p[2], p[0]));
+        let side = |k: usize| plane(cross(n, sub(p[(k + 1) % 3], p[k])), p[k]);
+        Some(Tri { plane: plane(n, p[0])?, edges: [side(0)?, side(1)?, side(2)?] })
+    }
+
+    /// The segment `a` -> `b` against the triangle: `t` (0 = `a`, 1 = `b`) and the point, if it is nearer than `best_t`.
+    pub fn hit(&self, a: [f32; 3], b: [f32; 3], best_t: f32) -> Option<(f32, [f32; 3])> {
+        let (t, p) = plane_point(self.plane, a, b, f32::INFINITY, best_t)?;
+        self.edges.iter().all(|&[x, y, z, d]| plane_dist([x, y, z], d, p) >= EDGE_EPS).then_some((t, p))
+    }
+}
+
 impl Collision {
     /// Face ids stored in leaf `index` (units of 4 bytes): u16 count, u16 ids...
     pub fn leaf(&self, index: usize) -> Result<Vec<u16>> {
@@ -206,24 +262,9 @@ impl Collision {
     /// (see `SKIN`); the hit point carries the same shift along the normal.
     fn face_hit(&self, f: u16, a: [f32; 3], b: [f32; 3], reach: f32, best_t: f32) -> Option<Hit> {
         let face = self.faces.get(f as usize)?;
+        let (t, p) = plane_point(face.plane, a, b, reach, best_t)?;
         let [nx, ny, nz, d] = face.plane;
-        let n = [nx, ny, nz];
-        // the reach test compares the unrounded sum (0x416a7e `fst` keeps it in the register)
-        let da = plane_dist(n, d, a);
-        if da >= reach as f64 {
-            return None;
-        }
-        let (t64, extra) = crossing(n, d, b, da as f32)?;
-        // CLASSIC 0x416be9: the new t, still at double precision, against the leaf's best t as
-        // stored (f32). For coplanar faces the later one wins when storing t rounded it up [O].
-        if t64 >= best_t as f64 {
-            return None;
-        }
-        let t = t64 as f32;
-        let along = |k: usize| (b[k] - a[k]) * t + a[k];
-        let shift = |k: usize, v: f32| (n[k] as f64 * extra as f64 + v as f64) as f32;
-        let p = [shift(0, along(0)), shift(1, along(1)), shift(2, along(2))];
-        self.inside(face, p).then_some(Hit { t, point: p, normal: n, d, material: face.material, face: f })
+        self.inside(face, p).then_some(Hit { t, point: p, normal: [nx, ny, nz], d, material: face.material, face: f })
     }
 
     /// Re-test a segment `a` -> `b` against one plane (`normal`, `d`): transliteration of

@@ -1093,6 +1093,7 @@ fn load(root: &Path, track: u32, cars: &[u32], player: bool, difficulty: Difficu
             if solids {
                 let list = crate::procgen::fill::race_solids(root, track, &x.race.props.meshes);
                 x.race.set_solids(list);
+                x.race.set_ground(crate::procgen::fill::race_ground(root, track));
             }
             x.race.set_ai_style(ai_style);
             // the viewer keeps its own cameras: no start fly-by
