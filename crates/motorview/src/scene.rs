@@ -2647,10 +2647,10 @@ impl ModelCheck {
     }
 }
 
-/// REMASTER (#478): car `car` from its model file (`procgen::carmodel`), fitted to the wheel hubs of
+/// REMASTER (#478): car `car` from its model (`procgen::carmodel::origin`: a file or the built-in one), fitted to the wheel hubs of
 /// `wheels` (`build_car`'s hubs, radius, half-widths; else to `body`, the original OBJ0 mesh's box),
 /// painted in `livery`, its lamps' halos made from the car's own `halos`.
-/// - no file: (None, None)
+/// - no model: (None, None)
 /// - it does not load (reported; the recipe takes over): (None, the check with its error)
 /// - `carmodel::source` is not Imported: (None, the check): the file is read for the check only
 /// - else: (the car, the check)
@@ -2658,12 +2658,13 @@ impl ModelCheck {
 fn imported_car(root: &Path, car: u32, body: &[Vertex], wheels: ([Vec3; 4], f32, [f32; 4]), livery: CarPaint, halos: &[HaloInst], layers: &mut Layers, scale: [f32; 3]) -> (Option<ImportedCar>, Option<ModelCheck>) {
     use procgen::carmodel;
     let (hubs, radius, half_widths) = wheels;
-    let Some(path) = carmodel::path(root, car) else { return (None, None) };
+    let Some(origin) = carmodel::origin(root, car) else { return (None, None) };
+    let path = origin.label(car);
     let failed = |e: String| {
         log::warn!(target: "data", "{}: {e}", path.display());
         (None, Some(ModelCheck { path: path.clone(), error: Some(e), ..Default::default() }))
     };
-    let model = match carmodel::load(&path) {
+    let model = match origin.load() {
         Ok(m) => m,
         Err(e) => return failed(e),
     };

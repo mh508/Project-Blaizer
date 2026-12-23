@@ -4,6 +4,10 @@ What changed in each release, newest first. Game data is never part of a release
 
 ## Unreleased
 
+### Graphics (Remaster)
+
+- New R-Build 2: a modelled high-poly car replaces the generated body, with its own wheels and brake calipers, lamps, mirrors and winglets. It takes the same two custom paint colours and finishes as before. Classic and the way the car drives are unchanged, and your own `remaster/cars/car09.glb` or `car09.body` still wins.
+
 ## v0.9.6 - 2026-12-08
 
 #### This is small update addressing Multiplayer only.

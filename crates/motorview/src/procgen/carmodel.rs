@@ -1,5 +1,7 @@
 //! REMASTER (#478) car bodies from model files: `remaster/cars/carNN.glb` (or `.gltf`; `--cars-dir`
-//! first, as `bodyfile`) replaces the car's generated body, which replaces the original MYO one.
+//! first, as `bodyfile`) replaces the car's generated body, which replaces the original MYO one. A car
+//! may also have a model built into the program (`embedded`, from `assets/cars/`): it stands in when the
+//! install has neither a model file nor a recipe of its own for that car (`origin`).
 //! Remaster only: Classic always draws the MYO meshes. The contract (09-remaster 9.44):
 //! - glTF 2.0, +Y up, the car's front towards +Z, its right towards -X (the glTF convention; Blender's
 //!   exporter gives it for a car modelled nose towards -Y). View space is (-x, y, -z) of that: a turn
@@ -54,6 +56,53 @@ pub fn path(root: &Path, car: u32) -> Option<PathBuf> {
     candidates(root, car).into_iter().find(|p| p.is_file())
 }
 
+/// The model built into the program for `car` (`assets/cars/carNN.glb`); None: the car's recipe draws it.
+pub fn embedded(car: u32) -> Option<&'static [u8]> {
+    match car {
+        9 => Some(include_bytes!("../../../../assets/cars/car09.glb")),
+        _ => None,
+    }
+}
+
+/// Where a car's model comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Origin {
+    /// a model file of the install's (or `--cars-dir`'s)
+    File(PathBuf),
+    /// the one built into the program
+    Embedded(&'static [u8]),
+}
+
+impl Origin {
+    /// What the logs and the import check call it.
+    pub fn label(&self, car: u32) -> PathBuf {
+        match self {
+            Origin::File(p) => p.clone(),
+            Origin::Embedded(_) => PathBuf::from(format!("built-in car{car:02}.glb")),
+        }
+    }
+
+    pub fn load(&self) -> Result<Model, String> {
+        match self {
+            Origin::File(p) => load(p),
+            Origin::Embedded(bytes) => parse(bytes),
+        }
+    }
+}
+
+/// The model `car` is drawn from: the install's file (`path`), else the built-in one, unless the install
+/// has its own recipe for the car (`carNN.body`): a player's own files always win over the built-in ones
+/// [design choice]. None: the recipe chain.
+pub fn origin(root: &Path, car: u32) -> Option<Origin> {
+    if let Some(p) = path(root, car) {
+        return Some(Origin::File(p));
+    }
+    if super::bodyfile::path(root, car).is_file() {
+        return None;
+    }
+    embedded(car).map(Origin::Embedded)
+}
+
 /// Plain materials the contract itself names (`rubber`, the blueprint's `trim_*`): no warning for them.
 pub fn expected_plain(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
@@ -65,10 +114,10 @@ pub fn expected_plain(name: &str) -> bool {
 /// never sets it. A global like `bodyfile::set_dir`, so the loaders keep their signatures [design choice].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum CarSource {
-    /// the model file, else the recipe, else the original (the chain)
+    /// the model (`origin`: the install's file or the built-in one), else the recipe, else the original (the chain)
     #[default]
     Imported,
-    /// the recipe, else the original (the model file is ignored)
+    /// the recipe, else the original (the model, built in or not, is ignored)
     Generated,
     /// the original MYO model (file and recipe ignored)
     Original,
@@ -743,6 +792,58 @@ mod tests {
 
     fn paint() -> Paint {
         Paint { colours: [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]], env: [1.0; 3] }
+    }
+
+    /// Every built-in model keeps the contract: it loads, brings all four wheels centred on their hubs (their
+    /// calipers apart), paints the body's zones, carries lamps and stays inside the budget.
+    #[test]
+    fn embedded_models_keep_the_contract() {
+        let cars: Vec<u32> = (1..=14).filter(|&c| embedded(c).is_some()).collect();
+        assert_eq!(cars, [9]);
+        for car in cars {
+            let m = parse(embedded(car).unwrap()).unwrap();
+            assert!(m.notes.is_empty(), "car{car:02}: {:?}", m.notes);
+            let odd: Vec<&String> = m.plain_materials.iter().filter(|n| !expected_plain(n)).collect();
+            assert!(odd.is_empty(), "car{car:02}: materials outside the contract: {odd:?}");
+            let has = |mat: Mat| m.tris.iter().any(|t| t.mat == mat);
+            assert!(has(Mat::Paint(0)) && has(Mat::Paint(1)) && has(Mat::Glass), "car{car:02}");
+            let hubs = m.wheels.map(|w| w.expect("a wheel node"));
+            let fit = fit(&m, &hubs, None).unwrap();
+            assert!(fit.hub_err.unwrap() < 1e-4 && fit.warnings.is_empty(), "car{car:02}: {fit:?}");
+            for (i, w) in m.wheel_tris.iter().enumerate() {
+                assert!(w.iter().any(|t| t.mat == Mat::Caliper), "car{car:02} {}: no caliper", WHEEL_NODES[i]);
+                let (_, warnings) = wheel(&m, &fit, i, SimWheel { radius: 0.0, half_width: 0.0 }, &paint(), [1.0; 3], &|_| None).unwrap();
+                assert!(warnings.is_empty(), "car{car:02}: {warnings:?}");
+            }
+            let spots = lamps(&m, &fit);
+            assert_eq!([Lamp::Front, Lamp::Rear].map(|k| spots.iter().filter(|l| l.kind == k).count()), [2, 2], "car{car:02}: {spots:?}");
+            let tris = m.tris.len() + m.wheel_tris.iter().map(Vec::len).sum::<usize>();
+            assert!(tris <= CAR_TRI_BUDGET, "car{car:02}: {tris} triangles");
+        }
+    }
+
+    /// The R-Build 2 has two paint zones (08-missing-features 8.5): the built-in model must not have a third,
+    /// whose colour the car file leaves at a placeholder and the menu does not offer.
+    #[test]
+    fn the_built_in_r_build_2_has_its_two_paint_zones() {
+        let m = parse(embedded(9).unwrap()).unwrap();
+        assert!(!m.tris.iter().chain(m.wheel_tris.iter().flatten()).any(|t| t.mat == Mat::Paint(2)));
+        assert!(!m.wheel_tris.iter().flatten().any(|t| matches!(t.mat, Mat::Paint(_))));
+    }
+
+    /// The install's model file, then its recipe, win over the built-in model.
+    #[test]
+    fn the_installs_own_files_win_over_the_built_in_model() {
+        let root = std::env::temp_dir().join(format!("motorhead-carmodel-origin-{}", std::process::id()));
+        let dir = root.join("remaster/cars");
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(matches!(origin(&root, 9), Some(Origin::Embedded(_))));
+        assert_eq!(origin(&root, 8), None);
+        std::fs::write(dir.join("car09.body"), "").unwrap();
+        assert_eq!(origin(&root, 9), None);
+        std::fs::write(dir.join("car09.glb"), "").unwrap();
+        assert_eq!(origin(&root, 9), Some(Origin::File(dir.join("car09.glb"))));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
