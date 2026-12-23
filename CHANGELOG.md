@@ -4,6 +4,10 @@ What changed in each release, newest first. Game data is never part of a release
 
 ## Unreleased
 
+### Graphics (Remaster)
+
+- **Adder Mk2** has a modelled open-top body and wheels in place of the original low-poly ones, with its three paint colours and finishes still yours to change. The model is `assets/cars/car02.glb`; the game reads it from `remaster/cars/car02.glb`. Classic keeps the original car.
+
 ## v0.9.6 - 2026-12-08
 
 #### This is small update addressing Multiplayer only.
